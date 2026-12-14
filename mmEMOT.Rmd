@@ -1,0 +1,1835 @@
+---
+title: "Impaired inter-item and intra-item associative memory for high-arousal negative emotional words"
+author: "Suyeon Jee & Do-Joon Yi"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float:
+      collapse: false
+      smooth_scroll: false
+    number_sections: true
+    theme: cosmo
+    highlight: haddock
+    code_folding: hide
+subtitle: Data & Analysis Code
+mainfont: Noto Sans CJK KR
+---
+
+```{css, echo=FALSE}
+pre code, pre, code {
+  white-space: pre !important;
+  overflow-x: scroll !important;
+  word-break: keep-all !important;
+  word-wrap: initial !important;
+}
+.header-section-number::after {
+  content: ".";
+}
+```
+
+```{r setup, message=FALSE}
+set.seed(12345) # for reproducibility
+
+if (!require("Rmisc", quietly = TRUE)) install.packages("Rmisc") 
+pacman::p_load(tidyverse, psych, rstatix, Superpower)
+pacman::p_load(lme4, lmerTest, emmeans)
+pacman::p_load(cowplot, patchwork, see)
+pacman::p_load(knitr)
+pacman::p_load_gh("RLesur/klippy")
+
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+options(knitr.kable.NA = '')
+# make `emmeans` use Satterthwaite degrees of freedom for `lmer` models.
+emm_options(lmer.df = "satterthwaite", pbkrtest.limit = 1e5, lmerTest.limit = 1e5)
+klippy::klippy()
+
+# https://github.com/JimGrange/mixtur/blob/master/R/utilities.R
+deg2rad <- function(deg){deg * pi / 180}
+rad2deg <- function(rad) {(rad * 180) / (pi)}
+
+# https://github.com/JimGrange/mixtur/blob/master/R/utilities.R
+wrap <- function(data, bound = pi) {
+	result <- ((data + bound) %% (bound * 2)) - bound
+	return(result)
+}
+
+# Function that returns Mean Absolute Error
+mae <- function(error){
+  mean(abs(error))
+}
+
+## Plot
+# per-participant distribution plot with the 25th–75th percentile range, 
+# used for outlier screening
+# https://bit.ly/3iFpV07
+single_raincloud_plot <- function(df, Y, xMin, xMax, xBy, xLab){
+  df %>% ggplot(aes(x = 1, y = {{ Y }})) +
+    see::geom_violinhalf(flip = c(1,3), width = 0.5,
+                         color = "grey70", fill = "grey70") +
+    geom_point(aes(x = 0.8, y = {{ Y }}), size = 1.5,
+               color = "grey50", fill = "grey50", alpha = .5,
+               position = position_jitter(width = 0.15, height = 0)) +
+    geom_pointrange(stat = "summary",
+                    fun.min = function(z) quantile(z, 0.25),
+                    fun.max = function(z) quantile(z, 0.75),
+                    fun = median, color = "darkred", size = 1) +
+    scale_y_continuous(breaks = seq(xMin, xMax, by = xBy)) +
+    coord_flip(ylim = c(xMin, xMax), clip = "on") +
+    labs(y = xLab) +
+    theme_bw(base_size = 18) +
+    theme(panel.grid.major = element_blank(),
+          panel.grid.minor = element_blank(),
+          axis.title.y = element_blank(),
+          axis.ticks.y = element_blank(),
+          axis.text.y = element_blank(),
+          aspect.ratio = .3)
+}
+```
+
+**Output.** None (setup only).
+
+
+
+# Superpower
+
+Using the effect size (Cohen's f = 0.29) and the correlation among repeated measures (r = .7) observed in the pilot study, we estimated the sample size required to achieve 80% power to detect the emotion effect.
+
+A simulation-based power analysis (*Superpower*) for a 2 (Delay: short, long) × 2 (Emotion: negative, positive) fully within-participant design. The design assumes an Emotion main effect only (`mu = c(1, 0, 1, 0)`, i.e., a 1-unit difference between emotion conditions at both delays), SD = 3, and a correlation of .7 between repeated measures. This chunk only defines the design; no power is computed yet.
+
+```{r superpwr, collapse=TRUE, eval=TRUE, fig.height=3, fig.width=6}
+dx0 <- ANOVA_design(
+  design = "2w*2w",
+  labelnames = c("Delay", "short","long",
+                 "Emotion", "negative", "positive"),
+  n = 30,   # Placeholder sample size (ignored later in the power analysis)
+  mu = c(1, 0, 1, 0),  # A1B1, A1B2, A2B1, A2B2 (main effect of B = 1)
+  sd = 3,
+  r = 0.7)             # Correlation between repeated measures (typically 0.5-0.7)
+
+```
+
+
+(1) `plot_power()` gives the analytic power curve for sample sizes up to 50 and the smallest *n* that reaches 80% power for each effect. (2) `ANOVA_power()` runs 2,000 simulated experiments with *n* = 30 (the sample size actually used) at α = .05 and reports the simulated power and effect sizes.
+
+```{r fig.height=4}
+p_a <- plot_power(dx0,
+                  max_n = 50,
+                  desired_power = 80,
+                  plot = TRUE,
+                  verbose = TRUE)
+p_r <- ANOVA_power(
+  dx0,
+  alpha_level = 0.05,
+  nsims = 2000,  # Can be increased for more precise estimates
+  verbose = FALSE
+)
+p_r
+```
+
+For the Emotion main effect, 80% power is first reached at *n* = 24 (achieved power = 81.5%); the simulated power with the actual *n* = 30 is 89.5%. Delay and Delay × Emotion have no true effect in this design, so their "power" is near the nominal false-positive rate (about 4–5%), as expected. The pairwise comparisons between cells whose means differ (i.e., those involving a different emotion condition) have power of about 62–64%, whereas the two comparisons that differ only in delay are near 5%. Note that the `effect_size` column of `ANOVA_power()` for ANOVA effects is a partial η², not Cohen's *f*.
+
+
+<br><br>
+
+------------------------------------------------------------------------
+
+<br><br>
+
+
+# Word List
+
+Of the 450 words included in the [Korean Affect Word List](http://dx.doi.org/10.19066/cogsci.2016.27.3.002) (Hong et al., 2016), 144 were selected for use in this study.
+
+This figure plots each word's valence and arousal. Words in the **Negative** condition had relatively negative valence and high arousal. Words in the **NeutPos** condition had relatively positive valence and low arousal. In a follow-up analysis, words in the **NeutPos** condition were further split into **Neutral** and **Positive** subsets based on the median valence. The gray circles in the background mark all of the words included in the [Korean Affect Word List](http://dx.doi.org/10.19066/cogsci.2016.27.3.002).
+
+```{r word, collapse=TRUE, fig.height=4}
+w <- read_csv('ArousalList.csv', show_col_types = FALSE)
+headTail(w)
+w <- w %>% filter(Filler == 0)
+dim(w)
+
+w %>% filter(Condition == "Low") %>%
+  summarise(med = median(Valence))
+# 6.9
+
+w <- w %>% mutate(
+  Valence2 = ifelse(Condition == "High", "Negative",
+                    ifelse(Valence > 6.9, "Positive", "Neutral")))
+headTail(w)
+
+f <- read_csv('ArousalListFull.csv', show_col_types = FALSE)
+headTail(f)
+
+w %>%
+  ggplot(aes(x=Valence, y=Arousal, shape=Valence2)) +
+  geom_point(data = f, inherit.aes = FALSE,
+             aes(x=Valence, y=Arousal),
+             shape=1, size=3, alpha=0.2) +
+  geom_point(aes(color = Valence2), size=3) +
+  scale_shape_manual("Word", values=c(3, 0, 2)) +
+  scale_color_manual("Word", values=c('#F8766D','#00BFC4','#00BFC4')) +
+  coord_fixed() +
+  theme_bw(base_size = 18) +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        legend.background = element_blank(),
+        aspect.ratio = 1)
+
+w %>%
+  mutate(WordCond = ifelse(Condition=="High", "Negative", "NeutPos")) %>%
+  group_by(WordCond) %>%
+  summarise(n = n(),
+            mValence = mean(Valence),
+            minValence = min(Valence),
+            maxValence = max(Valence),
+            mArousal = mean(Arousal),
+            minArousal = min(Arousal),
+            maxArousal = max(Arousal)) %>%
+  kable(digits = 3, format = "simple",
+        caption = "Negative vs. Neutral+Positive")
+
+w %>%
+  filter(Condition == "Low") %>%
+  group_by(Valence2) %>%
+  summarise(n = n(),
+            mValence = mean(Valence),
+            minValence = min(Valence),
+            maxValence = max(Valence),
+            mArousal = mean(Arousal),
+            minArousal = min(Arousal),
+            maxArousal = max(Arousal)) %>%
+  kable(digits = 3, format = "simple",
+        caption = "Neutral vs. Positive")
+
+
+w %>% t_test(Valence ~ Valence2, var.equal = TRUE) %>%
+  adjust_pvalue(method = "bonferroni") %>%
+  add_significance("p.adj") %>%
+  kable(digits = 3, format = "simple",
+        caption = "T-test, Bonferroni corrected")
+
+w %>% t_test(Arousal ~ Valence2, var.equal = TRUE) %>%
+  adjust_pvalue(method = "bonferroni") %>%
+  add_significance("p.adj") %>%
+  kable(digits = 3, format = "simple",
+        caption = "T-test, Bonferroni corrected")
+```
+
+After removing fillers, 144 words remain (72 Negative, 72 NeutPos); the median valence of the NeutPos words is 6.90, which gives 36 Neutral and 36 Positive words. Negative words were low in valence (*M* = 2.50) and high in arousal (*M* = 6.76); NeutPos words were higher in valence (*M* = 6.49) and lower in arousal (*M* = 3.51). Within NeutPos, Neutral words (valence *M* = 5.57, arousal *M* = 3.77) and Positive words (valence *M* = 7.42, arousal *M* = 3.24) differ in valence by construction and also slightly in arousal. All pairwise comparisons of valence and arousal were significant after Bonferroni correction (all adjusted *p* < .001). The scatterplot shows that the Negative words occupy the high-arousal, low-valence region and the other words the low-arousal region of the full word list.
+
+
+<br><br>
+
+------------------------------------------------------------------------
+
+<br><br>
+
+
+# Experiment 1
+
+Example trials from the learning phase and the test phase are shown in panels A and B, respectively.
+
+```{r exp1_data, collapse=TRUE}
+e1 <- read.csv("dataEMOT1/dat_mmEMOT1r1_n30.csv", header = T)
+headTail(e1)
+
+e1 %>% distinct(SN)
+length(unique(e1$SN))
+table(e1$SN)
+
+unique(e1$cond)
+unique(e1$delay)
+unique(e1$task)
+
+range(e1$keyRad)
+range(e1$rspRad)
+
+e1d <- e1 %>%
+  mutate(id = SN,
+         Emotion = factor(cond, levels=c(1,0), labels=c("Negative","NeutPos")),
+         Delay = factor(delay, levels=c(0,1,3), labels=c("Short","Long","Filler")),
+         presented = keyRad,
+         reported = rspRad)
+headTail(e1d)
+
+# Number of filler trials
+tmp <- e1d %>% filter(task == 1 & times == 1 & Delay == 'Filler') %>%
+  select(id, Emotion, Delay, presented, reported) %>%
+  droplevels() %>%
+  mutate(errRad = wrap(reported - presented),
+         errDeg = rad2deg(errRad))
+headTail(tmp)
+table(tmp$Delay, tmp$id)
+
+ggdraw() + draw_image("mmEMOT1r1_proc.png")
+```
+
+The file contains 30 participants (IDs 1–12 and 14–31), each with about 310–350 trials. Presented and reported angles range between 0 and 2π rad. Each participant had 24 filler trials in the learning phase (they are excluded from the analyses). The figure shows example learning (A) and test (B) trials.
+
+
+------------------------------------------------------------------------
+
+<br><br>
+
+## Learning
+
+### Re-learning
+
+In the learning phase, a trial was repeated whenever a participant's memory error exceeded 10 degrees. If negative emotion retroactively interfered with learning, it should have affected the number of re-learning repetitions.
+
+```{r exp1_relearning, collapse=TRUE}
+relrn1 <- e1d %>%
+  filter(task == 1 & Delay != 'Filler') %>%
+  select(id, Delay, Emotion, presented, reported, times) %>%
+  droplevels() %>%
+  group_by(Delay, Emotion, times) %>%
+  summarise(nError = n(), .groups = "drop") %>%
+  mutate(times = factor(times, levels = c(1, 2, 3),
+                        labels = c('once', 'twice', 'thrice'))) %>%
+  pivot_wider(id_cols = c(Delay, Emotion),
+              names_from = times, values_from = nError)
+
+relrn1 %>%
+  kable(digits = 2, format = "simple", caption = "Learning error count")
+
+# Proportion of words learned twice
+relrn1$twice / relrn1$once
+prop.test(relrn1$twice, relrn1$once)
+
+# Proportion of words learned three times
+relrn1$thrice / relrn1$once # Too few third-round trials for a proportion test
+```
+
+Of 1,080 first-attempt trials per condition, 7.5–9.4% required a second attempt (Short-Negative 90, Short-NeutPos 101, Long-Negative 99, Long-NeutPos 81), and only 1–5 trials per condition required a third attempt. The proportion of second attempts did not differ across the four conditions, χ²(3) = 2.98, *p* = .39. Third attempts were too rare for a statistical comparison.
+
+There was no difference between conditions in the number of first re-learning repetitions. The number of third-round repetitions was too small to permit a between-condition comparison, so it is omitted.
+
+
+### Memory Errors
+
+#### Outliers
+
+Screen for outliers in learning-phase accuracy. Only the first attempt of each item is used (`times == 1`). Each participant's mean absolute error (MAE, in degrees) is computed, outliers are identified with the IQR rule (`identify_outliers`), and a raincloud plot shows the distribution with the 1.5 × IQR (orange) and 3 × IQR (red) cut-offs.
+
+```{r exp1_learning_error, collapse=TRUE, fig.height=3}
+# Extract only the first learning trial for each item
+s1 <- e1d %>%
+  filter(task == 1 & times == 1 & Delay != 'Filler') %>%
+  select(id, Delay, Emotion, presented, reported, error) %>%
+  mutate(error_rad = wrap(reported - presented)) %>%
+  droplevels()
+headTail(s1)
+unique(s1$Delay)
+table(s1$Delay, s1$id)
+table(s1$Emotion)
+range(s1$error)
+range(s1$error_rad)
+
+s1 %>% group_by(id) %>%
+  summarise(MAE = mae(error)) %>%
+  identify_outliers(MAE)
+
+IQRval <- s1 %>%
+  group_by(id) %>%
+  summarise(MAE = mae(error)) %>%
+  summarise(
+    MIN = min(MAE),
+    Q1 = quantile(MAE, prob = .25),
+    IQR = IQR(MAE),
+    Q3 = quantile(MAE, prob = .75),
+    MAX = max(MAE))
+( IQRcut <- as.numeric(IQRval$Q3 + 1.5*IQRval$IQR ))
+( IQRcutX <- as.numeric(IQRval$Q3 + 3*IQRval$IQR ))
+
+s1 %>% group_by(id) %>%
+  summarise(MAE = mae(error)) %>%
+  single_raincloud_plot(MAE, 0, 10, 1, "Mean absolute error (°)") +
+  geom_hline(yintercept=IQRcut, linetype="dashed", color="orange", linewidth=0.5) +
+  geom_hline(yintercept=IQRcutX, linetype="dashed", color="red", linewidth=0.5)
+```
+
+No participant was an outlier (empty `identify_outliers` result). The cut-offs were 4.89° (1.5 × IQR) and 5.90° (3 × IQR), and all participants' learning MAEs were below them.
+
+There were no MAE outliers in the learning phase.
+
+#### Descriptive Stats
+
+When learning trials were split into the four test conditions, there was no statistically significant difference between conditions.
+
+We summarized learning-phase accuracy by condition. The bar plot shows the mean MAE for each Delay × Emotion cell, with 95% within-participant confidence intervals (*Rmisc::summarySEwithin*) and gray lines connecting each participant's two emotion conditions. The table gives descriptive statistics (mean, SD, median, IQR, 95% CI).
+
+```{r exp1_learning_error_plot, collapse=TRUE}
+s1.mae <- s1 %>%
+  group_by(id, Delay, Emotion) %>%
+  summarise(MAE = mae(error), .groups = "drop")
+
+delay.labs <- c("Exp.1, Short delay", "Exp.1, Long delay")
+names(delay.labs) <- c("Short", "Long")
+
+s1.mae %>%
+  group_by(Delay, Emotion) %>%
+  summarise(MAE = mean(MAE), .groups = "drop") %>%
+  ggplot(aes(x=Emotion, y=MAE, fill=Emotion, color=Emotion)) +
+  geom_bar(stat="identity", width=0.7, position=position_dodge(.8), alpha=.6) +
+  geom_linerange(
+    data=Rmisc::summarySEwithin(s1.mae, measurevar = 'MAE',
+                                withinvars = c('Delay', 'Emotion'), idvar = 'id'),
+    aes(x=Emotion, ymin=MAE-ci, ymax=MAE+ci, group=Emotion, color=Emotion),
+    linewidth=0.8, position=position_dodge(0.8), show.legend = FALSE) +
+  facet_grid(. ~ Delay, labeller = labeller(Delay = delay.labs)) +
+  geom_segment(data=pivot_wider(s1.mae, id_cols=c('id', 'Delay'),
+                                names_from=c('Emotion'),
+                                values_from='MAE'),
+               aes(x=1+.15, y=Negative, xend=2-.15, yend=NeutPos),
+               color="black",
+               alpha = .2, inherit.aes = FALSE) +
+  labs(x = "Emotion", y = "Mean Absolute Error (°)") +
+  coord_cartesian(ylim = c(0, 6), clip = "on") +
+  scale_x_discrete(labels=c("Negative" = "Negative", "NeutPos" = "NeutPos")) +
+  scale_y_continuous(breaks = seq(0, 6, by = 1)) +
+  scale_fill_manual(values=c("#F8766D", "#00BFC4")) +
+  scale_color_manual(values=c("#F8766D", "#00BFC4")) +
+  theme_bw(base_size = 18) +
+  theme(legend.position="none",
+        panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank())
+
+s1.mae %>%
+  group_by(Delay, Emotion) %>%
+  get_summary_stats(MAE, show = c("mean", "sd", "median", "iqr", "ci")) %>%
+  kable(digits = 2, format = "simple",
+        caption = "Mean absolute error (°)")
+```
+
+Learning errors were small and almost identical in all four conditions (MAE ≈ 3.5°): Short-Negative 3.51°, Short-NeutPos 3.56°, Long-Negative 3.52°, Long-NeutPos 3.53°.
+
+#### Inferential Stats
+
+We tested whether learning accuracy differed between conditions with a 2 (Delay) × 2 (Emotion) repeated-measures ANOVA on the learning-phase MAE (effect size: partial η²).
+
+```{r exp1_learning_stats}
+s1.mae %>%
+  anova_test(dv = MAE, wid = 'id',
+             within = c(Delay, Emotion), effect.size = "pes") %>%
+  kable(digits = 3, format = "simple", caption = "ANOVA")
+```
+
+Neither main effect nor the interaction was significant (Delay: *F*(1, 29) = 0.00, *p* = .96; Emotion: *F*(1, 29) = 0.08, *p* = .78; Delay × Emotion: *F*(1, 29) = 0.04, *p* = .84), so location learning was equivalent across conditions before the memory test.
+
+
+
+------------------------------------------------------------------------
+
+<br><br>
+
+
+## Test
+
+### Memory Errors
+
+#### Outliers
+
+We screened for outliers in the same way as for the learning phase: participant-level MAE, `identify_outliers`, and a raincloud plot with the 1.5 × IQR and 3 × IQR cut-offs.
+
+```{r exp1_test_outlier, collapse=TRUE, fig.height=3}
+t1 <- e1d %>%
+  filter(task == 2) %>%
+  select(id, Delay, Emotion, presented, reported, error, conf) %>%
+  mutate(error_rad = wrap(reported - presented)) %>%
+  droplevels()
+headTail(t1)
+unique(t1$Delay)
+table(t1$Delay, t1$id)
+range(t1$error)
+range(t1$error_rad)
+
+t1 %>% group_by(id) %>%
+  summarise(MAE = mae(error)) %>%
+  identify_outliers(MAE)
+
+# Compute 3*IQR
+IQRval <- t1 %>%
+  group_by(id) %>%
+  summarise(MAE = mae(error)) %>%
+  summarise(
+    MIN = min(MAE),
+    Q1 = quantile(MAE, prob = .25),
+    IQR = IQR(MAE),
+    Q3 = quantile(MAE, prob = .75),
+    MAX = max(MAE))
+( IQRcut <- as.numeric(IQRval$Q3 + 1.5*IQRval$IQR ))
+( IQRcutX <- as.numeric(IQRval$Q3 + 3*IQRval$IQR ))
+
+t1 %>% group_by(id) %>%
+  summarise(MAE = mae(error)) %>%
+  single_raincloud_plot(.$MAE, 0, 180, 20, "Mean absolute error (°)") +
+  geom_hline(yintercept=IQRcut, linetype="dashed", color="orange", linewidth=0.5) +
+  geom_hline(yintercept=IQRcutX, linetype="dashed", color="red", linewidth=0.5)
+```
+
+No participant was an outlier in the test phase (cut-offs: 83.9° and 115.0°), so all 30 participants were retained.
+
+There were no MAE outliers in the test phase either.
+
+#### Descriptive Stats
+
+Here we describe the test-phase memory errors. The first plot shows the distribution of signed errors (histogram and density, in degrees) for each Emotion × Delay cell; the second shows the mean absolute error (MAE) as bars with 95% within-participant CIs and participant-level difference lines; the table lists descriptive statistics.
+
+```{r exp1_test_plot, collapse=TRUE}
+t1 %>%
+  mutate(Emotion = fct_rev(Emotion)) %>%
+  ggplot() +
+  geom_histogram(mapping = aes(x = error,
+                               y = after_stat(density),
+                               fill = Emotion),
+                 position = 'identity', binwidth = 180/18, alpha = 0.4) +
+  geom_density(mapping = aes(x = error, color = Emotion),
+               alpha = 0.5, linewidth = 0.5) +
+  facet_grid(. ~ Delay, labeller = labeller(Delay = delay.labs)) +
+  scale_x_continuous(breaks = c(-180, -90, 0, 90, 180)) +
+  scale_y_continuous(breaks = c(0, 0.01, 0.02, 0.03)) +
+  labs(x = "Memory Error (°)", y = "Density") +
+  scale_fill_manual(values=c("#00BFC4", "#F8766D"),
+                    labels=c("NeutPos" = "NeutPos", "Negative" = "Negative")) +
+  scale_color_manual(values=c("#00BFC4", "#F8766D"),
+                     labels=c("NeutPos" = "NeutPos", "Negative" = "Negative")) +
+  theme_bw(base_size = 18) +
+  theme(legend.position = "inside",
+        legend.position.inside = c(0.8, 0.9),
+        legend.title.position = "left",
+        legend.background = element_blank(),
+        panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank())
+
+t1.mae <- t1 %>%
+  group_by(id, Delay, Emotion) %>%
+  summarise(MAE = mae(error), .groups = "drop")
+
+t1.mae %>%
+  group_by(Delay, Emotion) %>%
+  summarise(MAE = mean(MAE), .groups = "drop") %>%
+  ggplot(aes(x=Emotion, y=MAE, fill=Emotion, color=Emotion)) +
+  geom_bar(stat="identity", width=0.7, position=position_dodge(.8), alpha=.6) +
+  geom_linerange(
+    data=Rmisc::summarySEwithin(t1.mae, measurevar = 'MAE',
+                                withinvars = c('Delay', 'Emotion'), idvar = 'id'),
+    aes(x=Emotion, ymin=MAE-ci, ymax=MAE+ci, group=Emotion, color=Emotion),
+    linewidth=0.8, position=position_dodge(0.8), show.legend = FALSE) +
+  facet_grid(. ~ Delay, labeller = labeller(Delay = delay.labs)) +
+  geom_segment(data=pivot_wider(t1.mae, id_cols=c('id', 'Delay'),
+                                names_from=c('Emotion'),
+                                values_from='MAE'),
+               aes(x=1+.15, y=Negative, xend=2-.15, yend=NeutPos),
+               color="black",
+               alpha = .2, inherit.aes = FALSE) +
+  labs(x = "Emotion", y = "Mean Absolute Error (°)") +
+  scale_x_discrete(labels=c("Negative" = "Negative", "NeutPos" = "NeutPos")) +
+  scale_y_continuous(breaks = seq(0, 120, by = 20)) +
+  scale_fill_manual(values=c("#F8766D", "#00BFC4")) +
+  scale_color_manual(values=c("#F8766D", "#00BFC4")) +
+  theme_bw(base_size = 18) +
+  theme(legend.position="none",
+        panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank())
+
+t1.mae %>%
+  group_by(Delay, Emotion) %>%
+  get_summary_stats(MAE, show = c("mean", "sd", "median", "iqr", "ci")) %>%
+  kable(digits = 2, format = "simple",
+        caption = "Mean absolute error (°)")
+```
+
+Errors were centered on 0° with a sharp peak and long tails (guessing). The central peak is lower in the long-delay condition than in the short-delay condition. MAE (°): Short-Negative 39.64, Short-NeutPos 35.06, Long-Negative 53.08, Long-NeutPos 45.43. That is, memory errors were larger for negative words and increased with the delay.
+
+#### Inferential Stats
+
+We tested the test-phase MAE with a 2 (Delay) × 2 (Emotion) repeated-measures ANOVA (partial η²). Because the interaction is the focus of the delay manipulation, planned paired *t*-tests (Negative vs. NeutPos) are then run separately at each delay, with Bonferroni correction (two tests) and Cohen's *d*.
+
+```{r exp1_test_stats}
+t1.mae %>%
+  anova_test(dv = MAE, wid = 'id',
+             within = c(Delay, Emotion), effect.size = "pes") %>%
+  kable(digits = 3, format = "simple", caption = "ANOVA")
+
+dgM <- 3
+dgC <- 2
+dgT <- 3
+dgP <- 6
+dgD <- 3
+cbind(t1.mae %>%
+        group_by(Delay) %>%
+        t_test(MAE ~ Emotion, ref.group = "Negative",
+               paired = TRUE, detailed = TRUE) %>%
+        adjust_pvalue(method = "bonferroni") %>%
+        add_significance("p.adj") %>%
+        unite("Comparison", group1:group2, sep = " > ") %>%
+        mutate("95% CI" = paste0("[", round(conf.low, digits = dgC), ", ",
+                                 round(conf.high, digits = dgC), "]")) %>%
+        rename('T' = statistic, M = estimate) %>%
+        select(Delay, Comparison, M, '95% CI',
+               'T', df, p, p.adj, p.adj.signif),
+      t1.mae %>%
+        group_by(Delay) %>%
+        cohens_d(MAE ~ Emotion, paired = TRUE, ref.group = "Negative") %>%
+        select("effsize", "magnitude") %>%
+        rename("Cohen's d" = effsize)) %>%
+  kable(digits = c(0,0,dgM,0,dgT,0,dgP,dgP,0,dgD,0),
+        format = "simple", caption = "T-Test, Bonferroni Corrected")
+```
+
+Both main effects were significant (Delay: *F*(1, 29) = 54.00, *p* < .001, η²p = .65; Emotion: *F*(1, 29) = 12.16, *p* = .002, η²p = .30), whereas the interaction was not (*F*(1, 29) = 1.41, *p* = .245, η²p = .05). Negative words had larger errors than NeutPos words at both delays: short delay, *M*diff = 4.58°, 95% CI [1.34, 7.81], *t*(29) = 2.89, adjusted *p* = .014, *d* = 0.53; long delay, *M*diff = 7.66°, 95% CI [2.24, 13.07], *t*(29) = 2.89, adjusted *p* = .014, *d* = 0.53.
+
+Only the main effects of **Delay** and **Emotion** were significant; the interaction was not.
+
+
+### Confidence
+
+Confidence ratings were consistent with the memory error results.
+
+
+#### Descriptive Stats
+
+Here we describe the confidence ratings (1–4 scale) collected at test: a count table of ratings per participant, a bar plot (mean ± 95% within-participant CI, with participant lines), and descriptive statistics.
+
+```{r exp1_confidence, collapse=TRUE}
+table(t1$conf, t1$id)
+
+cf1 <- t1 %>%
+  group_by(id, Delay, Emotion) %>%
+  summarise(Confidence = mean(conf), .groups = "drop")
+
+cf1 %>%
+  group_by(Delay, Emotion) %>%
+  summarise(Confidence = mean(Confidence), .groups = "drop") %>%
+  ggplot(aes(x=Emotion, y=Confidence, fill=Emotion, color=Emotion)) +
+  geom_bar(stat="identity", width=0.7, position=position_dodge(.8), alpha=.6) +
+  geom_linerange(
+    data=Rmisc::summarySEwithin(cf1, measurevar = 'Confidence',
+                                withinvars = c('Delay', 'Emotion'), idvar = 'id'),
+    aes(x=Emotion, ymin=Confidence-ci, ymax=Confidence+ci,
+        group=Emotion, color=Emotion),
+    linewidth=0.8, position=position_dodge(0.8), show.legend = FALSE) +
+  facet_grid(. ~ Delay, labeller = labeller(Delay = delay.labs)) +
+  geom_segment(data=pivot_wider(cf1, id_cols=c('id', 'Delay'),
+                                names_from=c('Emotion'),
+                                values_from='Confidence'),
+               aes(x=1+.15, y=Negative, xend=2-.15, yend=NeutPos),
+               color="black",
+               alpha = .2, inherit.aes = FALSE) +
+  labs(x = "Emotion", y = "Confidence Ratings (1~4)") +
+  # scale_x_discrete(labels=c("Negative" = "Negative-High", "NeutPos" = "Positive-Low")) +
+  scale_y_continuous(limits = c(1, 4), breaks = seq(1, 4, by = 1), oob = scales::squish) +
+  scale_fill_manual(values=c("#F8766D", "#00BFC4")) +
+  scale_color_manual(values=c("#F8766D", "#00BFC4")) +
+  theme_bw(base_size = 18) +
+  theme(legend.position="none",
+        panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank())
+
+cf1 %>% group_by(Delay, Emotion) %>%
+  get_summary_stats(Confidence, show = c("mean", "sd", "median", "iqr", "ci")) %>%
+  kable(digits = 2, caption = "Mean Confidence")
+```
+
+Confidence was lower for negative than for NeutPos words and lower after the long delay: Short-Negative 2.70, Short-NeutPos 2.83, Long-Negative 2.34, Long-NeutPos 2.54. The pattern parallels the memory-error results.
+
+#### Inferential Stats
+
+We analyzed the confidence ratings with a 2 × 2 repeated-measures ANOVA and Bonferroni-corrected paired *t*-tests (NeutPos > Negative) at each delay.
+
+```{r exp1_confidence_stats}
+cf1 %>% anova_test(dv = Confidence, wid = 'id',
+                   within = c(Delay, Emotion), effect.size = "pes") %>%
+  kable(digits = 3, format = "simple", caption = "ANOVA")
+
+# Post-hoc
+dgM <- 2
+dgC <- 2
+dgT <- 2
+dgP <- 6
+dgD <- 3
+cbind(cf1 %>%
+        group_by(Delay) %>%
+        t_test(Confidence ~ Emotion, ref.group = "NeutPos",
+               paired = TRUE, detailed = TRUE) %>%
+        adjust_pvalue(method = "bonferroni") %>%
+        add_significance("p.adj") %>%
+        unite("Comparison", group1:group2, sep = " > ") %>%
+        mutate("95% CI" = paste0("[", round(conf.low, digits = dgC), ", ",
+                                 round(conf.high, digits = dgC), "]")) %>%
+        rename('T' = statistic, M = estimate) %>%
+        select(Delay, Comparison, M, '95% CI',
+               'T', df, p, p.adj, p.adj.signif),
+      cf1 %>%
+        group_by(Delay) %>%
+        cohens_d(Confidence ~ Emotion, paired = TRUE, ref.group = "NeutPos") %>%
+        select("effsize", "magnitude") %>%
+        rename("Cohen's d" = effsize)) %>%
+  kable(digits = c(0,0,dgM,0,dgT,0,dgP,dgP,0,dgD,0),
+        format = "simple", caption = "T-Test, Bonferroni Corrected")
+```
+
+Delay, *F*(1, 29) = 86.39, *p* < .001, η²p = .75, and Emotion, *F*(1, 29) = 32.83, *p* < .001, η²p = .53, were significant; the interaction was not, *F*(1, 29) = 2.15, *p* = .153. Participants were less confident for negative words at both delays (short: *M*diff = 0.13, 95% CI [0.05, 0.21], *t*(29) = 3.49, adjusted *p* = .003, *d* = 0.64; long: *M*diff = 0.20, 95% CI [0.12, 0.27], *t*(29) = 5.59, adjusted *p* < .001, *d* = 1.02).
+
+
+
+------------------------------------------------------------------------
+
+<br><br>
+
+
+## Lag
+
+### Time Lag
+
+Because response times vary between participants, computing a single min-max across all participants could make the longest short-delay time exceed the shortest long-delay time. However, within each participant, the shortest long-delay interval was always longer than the longest short-delay interval.
+
+```{r exp1_timelag, collapse=TRUE, fig.height=5}
+g1 <- e1d %>%
+  filter(times == 1, Delay != 'Filler') %>%
+  mutate(SN = factor(SN),
+         task = factor(task, levels = c(1,2), labels = c('lrn', 'tst'))) %>%
+  select(SN, wid, Delay, Emotion, task, trial, onset) %>%
+  droplevels()
+nrow(g1)
+headTail(g1)
+
+# time lag
+gt1 <- g1 %>%
+  select(-trial) %>%
+  pivot_wider(id_cols = c(SN, wid, Delay, Emotion),
+              names_from = task, values_from = onset) %>%
+  mutate(timelag = tst - lrn)
+
+gt1 %>%
+  group_by(Delay, Emotion) %>%
+  get_summary_stats(timelag,
+                    show = c("mean", "sd", "median", "ci", "min", "max")) %>%
+  kable(digits = 2, format = "simple", caption = "Time lag")
+
+gt1 %>%
+  group_by(SN, Delay, Emotion) %>%
+  summarise(timelag = mean(timelag), .groups = "drop") %>%
+  group_by(Delay) %>%
+  t_test(timelag ~ Emotion, paired = TRUE) %>%
+  adjust_pvalue(method = "bonferroni") %>%
+  add_significance("p.adj") %>%
+  select(-2) %>%
+  kable(digits = 2, format = "simple",
+        caption = "T-test, Bonferroni corrected")
+```
+
+The time lags were about 67 s (short) and 210 s (long) and did not differ between emotion conditions (short: *t*(29) = 0.23, adjusted *p* = 1.00; long: *t*(29) = 0.34, adjusted *p* = 1.00). The longest short-delay interval of each participant never exceeded the shortest long-delay interval.
+
+### Item Lag
+
+Same check as above, but for the "item lag", i.e., the number of intervening trials between the learning and test trials of an item.
+
+```{r exp1_itemlag, collapse=TRUE, fig.height=5}
+gi1 <- g1 %>%
+  select(-onset) %>%
+  pivot_wider(id_cols = c(SN, wid, Delay, Emotion),
+              names_from = task, values_from = trial) %>%
+  mutate(itemlag = tst - lrn)
+
+gi1 %>%
+  group_by(Delay, Emotion) %>%
+  get_summary_stats(itemlag,
+                    show = c("mean", "sd", "median", "ci", "min", "max")) %>%
+  kable(digits = 2, format = "simple", caption = "Item lag")
+
+gi1 %>%
+  group_by(SN, Delay, Emotion) %>%
+  summarise(itemlag = mean(itemlag), .groups = "drop") %>%
+  group_by(Delay) %>%
+  t_test(itemlag ~ Emotion, paired = TRUE) %>%
+  adjust_pvalue(method = "bonferroni") %>%
+  add_significance("p.adj") %>%
+  select(-2) %>%
+  kable(digits = 2, format = "simple",
+        caption = "T-test, Bonferroni corrected")
+```
+
+The item lag was about 8 trials (short) and 24 trials (long) and did not differ between emotion conditions (short: *t*(29) = −1.03, adjusted *p* = .62; long: *t*(29) = 1.29, adjusted *p* = .41).
+
+
+<br><br>
+
+------------------------------------------------------------------------
+
+<br><br>
+
+
+# Experiment 2
+
+Example trials from the learning phase and the test phase are shown in panels A and B, respectively.
+
+```{r exp2_data, collapse=TRUE}
+e2 <- read.csv("dataEMOT2/dat_mmEMOT2_n30.csv", header = T)
+headTail(e2)
+
+e2 %>% distinct(SN)
+length(unique(e2$SN))
+table(e2$SN)
+
+unique(e2$cond)
+unique(e2$delay)
+unique(e2$task)
+
+range(e2$keyRad)
+range(e2$rspRad)
+
+e2d <- e2 %>%
+  mutate(id = SN,
+         Emotion = factor(cond, levels=c(1,0), labels=c("Negative","NeutPos")),
+         Delay = factor(delay, levels=c(0,1,3), labels=c("Short","Long","Filler")),
+         presented = keyRad,
+         reported = rspRad)
+headTail(e2d)
+
+# Number of filler trials
+tmp <- e2d %>%
+  filter(task == 1 & times == 1 & Delay == 'Filler') %>%
+  select(id, Emotion, Delay, presented, reported) %>%
+  droplevels() %>%
+  mutate(errRad = wrap(reported - presented),
+         errDeg = rad2deg(errRad))
+headTail(tmp)
+table(tmp$Delay, tmp$id)
+
+ggdraw() + draw_image("mmEMOT2_proc.png")
+```
+
+Thirty new participants (IDs 1–30) with 24 filler trials each. The figure shows example learning (A) and test (B) trials of Experiment 2.
+
+
+------------------------------------------------------------------------
+
+<br><br>
+
+## Learning
+
+### Re-learning
+
+Same re-learning analysis as in Experiment 1: count the items that were learned at the first, second, or third attempt in each condition, and compare the proportion of second attempts across the four conditions.
+
+```{r exp2_relearning, collapse=TRUE}
+relrn2 <- e2d %>%
+  filter(task == 1 & Delay != 'Filler') %>%
+  select(id, Delay, Emotion, presented, reported, times) %>%
+  droplevels() %>%
+  group_by(Delay, Emotion, times) %>%
+  summarise(nError = n()) %>%
+  ungroup() %>%
+  mutate(times = factor(times, levels = c(1, 2, 3),
+                        labels = c('once', 'twice', 'thrice'))) %>%
+  pivot_wider(id_cols = c(Delay, Emotion),
+              names_from = times, values_from = nError)
+
+relrn2$thrice[3] <- 0
+
+relrn2 %>%
+  kable(digits = 2, format = "simple", caption = "Learning error count")
+
+# Proportion of words learned twice
+relrn2$twice / relrn2$once
+prop.test(relrn2$twice, relrn2$once)
+
+# Proportion of words learned three times
+relrn2$thrice / relrn2$once # Too few third-round trials for a proportion test
+```
+
+Of 1,080 first-attempt trials per condition, only 51–56 (about 5%) required a second attempt, and 0–3 trials required a third attempt. The proportion of second attempts did not differ across the four conditions, χ²(3) = 0.41, *p* = .94.
+
+There was no difference between conditions in the number of first re-learning repetitions. The number of third-round repetitions was too small to permit a between-condition comparison, so it is omitted.
+
+### Memory Errors
+
+#### Outliers
+
+Outlier screening of learning-phase accuracy in Experiment 2 (first attempts only), identical to the Experiment 1 procedure.
+
+```{r exp2_learning_outlier, collapse=TRUE, fig.height=3}
+# Extract only the first learning trial for each item
+s2 <- e2d %>% filter(task == 1 & times == 1 & Delay != 'Filler') %>%
+  select(id, Delay, Emotion, presented, reported, error) %>%
+  mutate(error_rad = wrap(reported - presented)) %>%
+  droplevels()
+headTail(s2)
+unique(s2$Delay)
+table(s2$Delay, s1$id)
+table(s2$Emotion)
+range(s2$error)
+range(s2$error_rad)
+
+s2 %>% group_by(id) %>%
+  summarise(MAE = mae(error)) %>%
+  identify_outliers(MAE)
+
+IQRval <- s2 %>%
+  group_by(id) %>%
+  summarise(MAE = mae(error)) %>%
+  summarise(
+    MIN = min(MAE),
+    Q1 = quantile(MAE, prob = .25),
+    IQR = IQR(MAE),
+    Q3 = quantile(MAE, prob = .75),
+    MAX = max(MAE))
+( IQRcut <- as.numeric(IQRval$Q3 + 1.5*IQRval$IQR ))
+( IQRcutX <- as.numeric(IQRval$Q3 + 3*IQRval$IQR ))
+
+s2 %>% group_by(id) %>%
+  summarise(MAE = mae(error)) %>%
+  single_raincloud_plot(.$MAE, 0, 10, 1, "Mean absolute error (°)") +
+  geom_hline(yintercept=IQRcut, linetype="dashed", color="orange", linewidth=0.5) +
+  geom_hline(yintercept=IQRcutX, linetype="dashed", color="red", linewidth=0.5)
+```
+
+No participant was an outlier (cut-offs: 4.51° and 5.47°). (Note: the `table(s2$Delay, s1$id)` line is a diagnostic that tabulates the trial counts using the participant IDs of Experiment 1; it does not affect any analysis.)
+
+There were no MAE outliers in the learning phase.
+
+#### Descriptive Stats
+
+Descriptive statistics and plot (bar plot with 95% within-participant CIs and participant lines) of the learning-phase MAE in Experiment 2.
+
+```{r exp2_learing_error_plot, collapse=TRUE}
+s2.mae <- s2 %>%
+  group_by(id, Delay, Emotion) %>%
+  summarise(MAE = mae(error), .groups = "drop")
+
+delay.labs <- c("Exp.2, Short delay", "Exp.2, Long delay")
+names(delay.labs) <- c("Short", "Long")
+
+s2.mae %>%
+  group_by(Delay, Emotion) %>%
+  summarise(MAE = mean(MAE), .groups = "drop") %>%
+  ggplot(aes(x=Emotion, y=MAE, fill=Emotion, color=Emotion)) +
+  geom_bar(stat="identity", width=0.7, position=position_dodge(.8), alpha=.6) +
+  geom_linerange(
+    data=Rmisc::summarySEwithin(s2.mae, measurevar = 'MAE',
+                                withinvars = c('Delay', 'Emotion'), idvar = 'id'),
+    aes(x=Emotion, ymin=MAE-ci, ymax=MAE+ci, group=Emotion, color=Emotion),
+    linewidth=0.8, position=position_dodge(0.8), show.legend = FALSE) +
+  facet_grid(. ~ Delay, labeller = labeller(Delay = delay.labs)) +
+  geom_segment(data=pivot_wider(s2.mae, id_cols=c('id', 'Delay'),
+                                names_from=c('Emotion'),
+                                values_from='MAE'),
+               aes(x=1+.15, y=Negative, xend=2-.15, yend=NeutPos),
+               color="black",
+               alpha = .2, inherit.aes = FALSE) +
+  labs(x = "Emotion", y = "Mean Absolute Error (°)") +
+  coord_cartesian(ylim = c(0, 6), clip = "on") +
+  scale_x_discrete(labels=c("Negative" = "Negative", "NeutPos" = "NeutPos")) +
+  scale_y_continuous(breaks = seq(0, 6, by = 1)) +
+  scale_fill_manual(values=c("#F8766D", "#00BFC4")) +
+  scale_color_manual(values=c("#F8766D", "#00BFC4")) +
+  theme_bw(base_size = 18) +
+  theme(legend.position="none",
+        panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank())
+
+s2.mae %>%
+  group_by(Delay, Emotion) %>%
+  get_summary_stats(MAE, show = c("mean", "sd", "median", "iqr", "ci")) %>%
+  kable(digits = 2, format = "simple",
+        caption = "Mean absolute error (°)")
+```
+
+Learning errors were again small and similar in all conditions (MAE: Short-Negative 3.29°, Short-NeutPos 3.20°, Long-Negative 3.25°, Long-NeutPos 3.20°).
+
+#### Inferential Stats
+
+Repeated-measures ANOVA (Delay × Emotion) on the learning-phase MAE of Experiment 2.
+
+```{r exp2_learning_error_stats}
+s2.mae %>%
+  anova_test(dv = MAE, wid = 'id',
+             within = c(Delay, Emotion), effect.size = "pes") %>%
+  kable(digits = 2, format = "simple", caption = "ANOVA")
+```
+
+No significant effects (Delay: *F*(1, 29) = 0.10, *p* = .76; Emotion: *F*(1, 29) = 1.67, *p* = .21; interaction: *F*(1, 29) = 0.09, *p* = .76), so learning was equivalent across conditions.
+
+
+------------------------------------------------------------------------
+
+<br><br>
+
+
+## Test
+
+### Memory Errors
+
+#### Outliers
+
+We screened for outliers (participant-level MAE, IQR rule, raincloud plot), as for Experiment 1.
+
+```{r exp2_test_outlier, collapse=TRUE, fig.height=3}
+t2 <- e2d %>%
+  filter(task == 2) %>%
+  select(id, Delay, Emotion, presented, reported, error, conf) %>%
+  mutate(error_rad = wrap(reported - presented)) %>%
+  droplevels()
+headTail(t2)
+unique(t2$Delay)
+table(t2$Delay, t2$id)
+range(t2$error)
+range(t2$error_rad)
+
+t2 %>% group_by(id) %>%
+  summarise(MAE = mae(error)) %>%
+  identify_outliers(MAE)
+
+# Compute 3*IQR
+IQRval <- t2 %>%
+  group_by(id) %>%
+  summarise(MAE = mae(error)) %>%
+  summarise(
+    MIN = min(MAE),
+    Q1 = quantile(MAE, prob = .25),
+    IQR = IQR(MAE),
+    Q3 = quantile(MAE, prob = .75),
+    MAX = max(MAE))
+( IQRcut <- as.numeric(IQRval$Q3 + 1.5*IQRval$IQR ))
+( IQRcutX <- as.numeric(IQRval$Q3 + 3*IQRval$IQR ))
+
+t2 %>% group_by(id) %>%
+  summarise(MAE = mae(error)) %>%
+  single_raincloud_plot(.$MAE, 0, 180, 20, "Mean absolute error (°)") +
+  geom_hline(yintercept=IQRcut, linetype="dashed", color="orange", linewidth=0.5) +
+  geom_hline(yintercept=IQRcutX, linetype="dashed", color="red", linewidth=0.5)
+```
+
+No participant was an outlier (cut-offs: 101.2° and 146.6°).
+
+There were no MAE outliers in the test phase either.
+
+#### Descriptive Stats
+
+We describe the test-phase memory errors of Experiment 2: error distributions (histogram and density), MAE bar plot with 95% within-participant CIs, and descriptive statistics.
+
+```{r exp2_test_plot, collapse=TRUE}
+t2 %>%
+  mutate(Emotion = fct_rev(Emotion)) %>%
+  ggplot() +
+  geom_histogram(mapping = aes(x = error,
+                               y = after_stat(density),
+                               fill = Emotion),
+                 position = 'identity', binwidth = 180/18, alpha = 0.4) +
+  geom_density(mapping = aes(x = error, color = Emotion),
+               alpha = 0.5, linewidth = 0.5) +
+  facet_grid(. ~ Delay, labeller = labeller(Delay = delay.labs)) +
+  scale_y_continuous(breaks = c(0, 0.01, 0.02, 0.03)) +
+  scale_x_continuous(breaks = c(-180, -90, 0, 90, 180)) +
+  labs(x = "Memory Error (°)", y = "Density") +
+  scale_fill_manual(values=c("#00BFC4", "#F8766D"),
+                    labels=c("NeutPos" = "NeutPos", "Negative" = "Negative")) +
+  scale_color_manual(values=c("#00BFC4", "#F8766D"),
+                     labels=c("NeutPos" = "NeutPos", "Negative" = "Negative")) +
+  theme_bw(base_size = 18) +
+  theme(legend.position = c(0.8, 0.9),
+        legend.title.position = "left",
+        legend.background = element_blank(),
+        panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank())
+
+t2.mae <- t2 %>%
+  group_by(id, Delay, Emotion) %>%
+  summarise(MAE = mae(error), .groups = "drop")
+
+t2.mae %>%
+  group_by(Delay, Emotion) %>%
+  summarise(MAE = mean(MAE), .groups = "drop") %>%
+  ggplot(aes(x=Emotion, y=MAE, fill=Emotion, color=Emotion)) +
+  geom_bar(stat="identity", width=0.7, position=position_dodge(.8), alpha=.6) +
+  geom_linerange(
+    data=Rmisc::summarySEwithin(t2.mae, measurevar = 'MAE',
+                                withinvars = c('Delay', 'Emotion'), idvar = 'id'),
+    aes(x=Emotion, ymin=MAE-ci, ymax=MAE+ci, group=Emotion, color=Emotion),
+    linewidth=0.8, position=position_dodge(0.8), show.legend = FALSE) +
+  facet_grid(. ~ Delay, labeller = labeller(Delay = delay.labs)) +
+  geom_segment(data=pivot_wider(t2.mae, id_cols=c('id', 'Delay'),
+                                names_from=c('Emotion'),
+                                values_from='MAE'),
+               aes(x=1+.15, y=Negative, xend=2-.15, yend=NeutPos),
+               color="black",
+               alpha = .2, inherit.aes = FALSE) +
+  labs(x = "Emotion", y = "Mean Absolute Error (°)") +
+  scale_x_discrete(labels=c("Negative" = "Negative", "NeutPos" = "NeutPos")) +
+  scale_y_continuous(breaks = seq(0, 120, by = 20)) +
+  scale_fill_manual(values=c("#F8766D", "#00BFC4")) +
+  scale_color_manual(values=c("#F8766D", "#00BFC4")) +
+  theme_bw(base_size = 18) +
+  theme(legend.position="none",
+        panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank())
+
+t2.mae %>%
+  group_by(Delay, Emotion) %>%
+  get_summary_stats(MAE, show = c("mean", "sd", "median", "iqr", "ci")) %>%
+  kable(digits = 2, format = "simple",
+        caption = "Mean absolute error (°)")
+```
+
+MAE (°): Short-Negative 35.26, Short-NeutPos 32.35, Long-Negative 50.51, Long-NeutPos 41.94. As in Experiment 1, errors were larger after the long delay; the Negative–NeutPos difference was small at the short delay and larger at the long delay.
+
+#### Inferential Stats
+
+Repeated-measures ANOVA (Delay × Emotion) on the test-phase MAE and Bonferroni-corrected paired *t*-tests (Negative vs. NeutPos) at each delay.
+
+```{r exp2_test_stats}
+t2.mae %>%
+  anova_test(dv = MAE, wid = 'id',
+             within = c(Delay, Emotion), effect.size = "pes") %>%
+  kable(digits = 2, format = "simple", caption = "ANOVA")
+
+# Post-Hoc
+dgM <- 2
+dgC <- 2
+dgT <- 2
+dgP <- 4
+dgD <- 3
+cbind(t2.mae %>%
+        group_by(Delay) %>%
+        t_test(MAE ~ Emotion, ref.group = "Negative",
+               paired = TRUE, detailed = TRUE) %>%
+        adjust_pvalue(method = "bonferroni") %>%
+        add_significance("p.adj") %>%
+        unite("Comparison", group1:group2, sep = " > ") %>%
+        mutate("95% CI" = paste0("[", round(conf.low, digits = dgC), ", ",
+                                 round(conf.high, digits = dgC), "]")) %>%
+        rename('T' = statistic, M = estimate) %>%
+        select(Delay, Comparison, M, '95% CI',
+               'T', df, p, p.adj, p.adj.signif),
+      t2.mae %>%
+        group_by(Delay) %>%
+        cohens_d(MAE ~ Emotion, paired = TRUE, ref.group = "Negative") %>%
+        select("effsize", "magnitude") %>%
+        rename("Cohen's d" = effsize)) %>%
+  kable(digits = c(0,0,dgM,0,dgT,0,dgP,dgP,0,dgD,0),
+        format = "simple", caption = "T-Test, Bonferroni Corrected")
+```
+
+Both main effects and the interaction were significant (Delay: *F*(1, 29) = 80.19, *p* < .001, η²p = .73; Emotion: *F*(1, 29) = 20.70, *p* < .001, η²p = .42; Delay × Emotion: *F*(1, 29) = 4.89, *p* = .04, η²p = .14). Simple effects: at the short delay the emotion difference was not significant, *M*diff = 2.91°, 95% CI [−0.43, 6.25], *t*(29) = 1.78, adjusted *p* = .17, *d* = 0.33; at the long delay it was, *M*diff = 8.57°, 95% CI [4.59, 12.56], *t*(29) = 4.40, adjusted *p* < .001, *d* = 0.80.
+
+Both main effects and the interaction were significant.
+
+
+### Confidence
+
+#### Descriptive Stats
+
+We describe the confidence ratings of Experiment 2 (count table, bar plot, descriptive statistics).
+
+```{r exp2_confidence, collapse=TRUE}
+table(t2$conf, t2$id)
+
+cf2 <- t2 %>%
+  group_by(id, Delay, Emotion) %>%
+  summarise(Confidence = mean(conf), .groups = "drop")
+
+cf2 %>%
+  group_by(Delay, Emotion) %>%
+  summarise(Confidence = mean(Confidence), .groups = "drop") %>%
+  ggplot(aes(x=Emotion, y=Confidence, fill=Emotion, color=Emotion)) +
+  geom_bar(stat="identity", width=0.7, position=position_dodge(.8), alpha=.6) +
+  geom_linerange(
+    data=Rmisc::summarySEwithin(cf2, measurevar = 'Confidence',
+                                withinvars = c('Delay', 'Emotion'), idvar = 'id'),
+    aes(x=Emotion, ymin=Confidence-ci, ymax=Confidence+ci,
+        group=Emotion, color=Emotion),
+    linewidth=0.8, position=position_dodge(0.8), show.legend = FALSE) +
+  facet_grid(. ~ Delay, labeller = labeller(Delay = delay.labs)) +
+  geom_segment(data=pivot_wider(cf2, id_cols=c('id', 'Delay'),
+                                names_from=c('Emotion'),
+                                values_from='Confidence'),
+               aes(x=1+.15, y=Negative, xend=2-.15, yend=NeutPos),
+               color="black",
+               alpha = .2, inherit.aes = FALSE) +
+  labs(x = "Emotion", y = "Confidence Rating") +
+  # scale_x_discrete(labels=c("Negative" = "Negative-High", "NeutPos" = "Positive-Low")) +
+  scale_y_continuous(limits = c(1, 4), breaks = seq(1, 4, by = 1), oob = scales::squish) +
+  scale_fill_manual(values=c("#F8766D", "#00BFC4")) +
+  scale_color_manual(values=c("#F8766D", "#00BFC4")) +
+  theme_bw(base_size = 18) +
+  theme(legend.position="none",
+        panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank())
+
+cf2 %>% group_by(Delay, Emotion) %>%
+  get_summary_stats(Confidence,
+                    show = c("mean", "sd", "median", "iqr", "ci")) %>%
+  kable(digits = 2, caption = "Mean Confidence")
+```
+
+Confidence was lower for negative words and after the long delay (Short-Negative 2.86, Short-NeutPos 2.99, Long-Negative 2.56, Long-NeutPos 2.70).
+
+#### Inferential Stats
+
+Repeated-measures ANOVA and Bonferroni-corrected paired *t*-tests (NeutPos > Negative) on the confidence ratings of Experiment 2.
+
+```{r exp2_confidence_stats}
+cf2 %>% anova_test(dv = Confidence, wid = 'id',
+                   within = c(Delay, Emotion), effect.size = "pes") %>%
+  kable(digits = 2, format = "simple", caption = "ANOVA")
+
+# Post-hoc
+dgM <- 2
+dgC <- 2
+dgT <- 2
+dgP <- 3
+dgD <- 3
+cbind(cf2 %>%
+        group_by(Delay) %>%
+        t_test(Confidence ~ Emotion, ref.group = "NeutPos",
+               paired = TRUE, detailed = TRUE) %>%
+        adjust_pvalue(method = "bonferroni") %>%
+        add_significance("p.adj") %>%
+        unite("Comparison", group1:group2, sep = " > ") %>%
+        mutate("95% CI" = paste0("[", round(conf.low, digits = dgC), ", ",
+                                 round(conf.high, digits = dgC), "]")) %>%
+        rename('T' = statistic, M = estimate) %>%
+        select(Delay, Comparison, M, '95% CI',
+               'T', df, p, p.adj, p.adj.signif),
+      cf2 %>%
+        group_by(Delay) %>%
+        cohens_d(Confidence ~ Emotion, paired = TRUE, ref.group = "NeutPos") %>%
+        select("effsize", "magnitude") %>%
+        rename("Cohen's d" = effsize)) %>%
+  kable(digits = c(0,0,dgM,0,dgT,0,dgP,dgP,0,dgD,0),
+        format = "simple", caption = "T-Test, Bonferroni Corrected")
+```
+
+Delay, *F*(1, 29) = 49.60, *p* < .001, η²p = .63, and Emotion, *F*(1, 29) = 35.89, *p* < .001, η²p = .55, were significant; the interaction was not, *F*(1, 29) = 0.09, *p* = .77. Participants were less confident for negative words at both delays (short: *M*diff = 0.13, *t*(29) = 3.47, adjusted *p* = .003, *d* = 0.63; long: *M*diff = 0.15, *t*(29) = 3.29, adjusted *p* = .005, *d* = 0.60).
+
+
+------------------------------------------------------------------------
+
+<br><br>
+
+
+## Lag
+
+### Time Lag
+
+Because response times vary between participants, computing a single min-max across all participants could make the longest short-delay time exceed the shortest long-delay time. However, within each participant, the shortest long-delay interval was always longer than the longest short-delay interval.
+
+Time-lag check for Experiment 2 (same procedure as in Experiment 1): descriptive statistics and paired *t*-tests comparing the learning–test interval between emotion conditions at each delay.
+
+```{r exp2_timelag, collapse=TRUE, fig.height=5}
+g2 <- e2d %>%
+  filter(times == 1, Delay != 'Filler') %>%
+  mutate(SN = factor(SN),
+         task = factor(task, levels = c(1,2), labels = c('lrn', 'tst'))) %>%
+  select(SN, wid, Delay, Emotion, task, trial, onset) %>%
+  droplevels()
+nrow(g2)
+headTail(g2)
+
+# time lag
+gt2 <- g2 %>%
+  select(-trial) %>%
+  pivot_wider(id_cols = c(SN, wid, Delay, Emotion),
+              names_from = task, values_from = onset) %>%
+  mutate(timelag = tst - lrn)
+
+gt2 %>%
+  group_by(Delay, Emotion) %>%
+  get_summary_stats(timelag,
+                    show = c("mean", "sd", "median", "ci", "min", "max")) %>%
+  kable(digits = 2, format = "simple", caption = "Time lag")
+
+gt2 %>%
+  group_by(SN, Delay, Emotion) %>%
+  summarise(timelag = mean(timelag), .groups = "drop") %>%
+  group_by(Delay) %>%
+  t_test(timelag ~ Emotion, paired = TRUE) %>%
+  adjust_pvalue(method = "bonferroni") %>%
+  add_significance("p.adj") %>%
+  select(-2) %>%
+  kable(digits = 2, format = "simple",
+        caption = "T-test, Bonferroni corrected")
+```
+
+Time lags were about 65 s (short) and 207 s (long) and did not differ between emotion conditions (short: *t*(29) = 0.74, adjusted *p* = .93; long: *t*(29) = −0.01, adjusted *p* = 1.00).
+
+### Item Lag
+
+Item-lag check for Experiment 2 (number of intervening trials), with paired *t*-tests between emotion conditions at each delay.
+
+```{r exp2_itemlag, collapse=TRUE, fig.height=5}
+gi2 <- g2 %>%
+  select(-onset) %>%
+  pivot_wider(id_cols = c(SN, wid, Delay, Emotion),
+              names_from = task, values_from = trial) %>%
+  mutate(itemlag = tst - lrn)
+
+gi2 %>%
+  group_by(Delay, Emotion) %>%
+  get_summary_stats(itemlag,
+                    show = c("mean", "sd", "median", "ci", "min", "max")) %>%
+  kable(digits = 2, format = "simple", caption = "Item lag")
+
+gi2 %>%
+  group_by(SN, Delay, Emotion) %>%
+  summarise(itemlag = mean(itemlag), .groups = "drop") %>%
+  group_by(Delay) %>%
+  t_test(itemlag ~ Emotion, paired = TRUE) %>%
+  adjust_pvalue(method = "bonferroni") %>%
+  add_significance("p.adj") %>%
+  select(-2) %>%
+  kable(digits = 2, format = "simple",
+        caption = "T-test, Bonferroni corrected")
+```
+
+Item lags were about 8 (short) and 24 (long) trials and did not differ between emotion conditions (short: *t*(29) = −0.71, adjusted *p* = .97; long: *t*(29) = 0.35, adjusted *p* = 1.00).
+
+
+<br><br>
+
+------------------------------------------------------------------------
+
+<br><br>
+
+
+# Post-Hoc: Experiments
+
+A three-way ANOVA was conducted with Experiment (1 vs. 2) as a between-subjects factor.
+
+We combined the test-phase MAE of the two experiments (participants are renumbered so that IDs are unique) and run a 2 (Delay) × 2 (Emotion) × 2 (Experiment, between participants) mixed ANOVA to test whether the Emotion and Delay effects differ between experiments.
+
+```{r expAsFactor}
+rbind(t1.mae |> mutate(Exp = "Exp1", id = id + 100),
+      t2.mae |> mutate(Exp = "Exp2", id = id + 200)) |>
+  anova_test(dv = MAE, wid = 'id',
+             within = c(Delay, Emotion),
+             between = Exp,
+             effect.size = "pes") |>
+  kable(digits = 3, format = "simple", caption = "ANOVA")
+```
+
+Delay, *F*(1, 58) = 130.09, *p* < .001, η²p = .69, Emotion, *F*(1, 58) = 30.12, *p* < .001, η²p = .34, and the Delay × Emotion interaction, *F*(1, 58) = 5.75, *p* = .02, η²p = .09, were significant. Neither the Experiment main effect (*p* = .45) nor any interaction with Experiment (all *p* > .48) was significant, so the pattern of results did not differ reliably between the two experiments.
+
+The `Emotion` x `Delay` two-way interaction was statistically significant. There was no effect of the `Experiment` factor.
+
+<br><br>
+
+------------------------------------------------------------------------
+
+<br><br>
+
+
+# Post-Hoc: NeutPos
+
+A follow-up analysis split the NeutPos condition into Neutral and Positive subsets. Words in the NeutPos condition were reclassified into Neutral and Positive based on the median valence (6.90, on a 1-9 scale).
+
+## Expt 1 Learning
+
+The NeutPos words are re-labelled as Neutral or Positive (using `Valence2` from the word list), and the learning-phase MAE is re-analyzed with a 2 (Delay) × 3 (Valence: Negative, Neutral, Positive) repeated-measures ANOVA. The `for` loop copies each word's `Valence2` label into the trial data via the word ID (`wid`).
+
+```{r exp1lrn3con, collapse=TRUE}
+# Split Low into Neutral and Positive
+e1d$Valence <- 0
+headTail(e1d)
+
+for (cnt in 1:144) {
+  currWID <- w$WID[cnt]
+  currVAL <- w$Valence2[cnt]
+
+  idx <- which(e1d$wid == currWID)
+
+  e1d$Valence[idx] <- currVAL
+}
+
+headTail(e1d)
+e1d <- e1d %>% mutate(Valence = factor(Valence))
+str(e1d)
+# slice_sample(s1, n = 10)
+table(e1d$Valence, e1d$id)
+
+s1c3 <- e1d %>%
+  filter(task == 1 & times == 1 & Delay != 'Filler') %>%
+  select(id, Delay, Emotion, Valence, presented, reported, error) %>%
+  mutate(error_rad = wrap(reported - presented)) %>%
+  droplevels()
+
+s1c3.mae <- s1c3 %>%
+  group_by(id, Delay, Valence) %>%
+  summarise(MAE = mae(error), .groups = "drop")
+
+delay.labs <- c("Exp.1, Short delay", "Exp.1, Long delay")
+names(delay.labs) <- c("Short", "Long")
+
+s1c3.mae %>%
+  group_by(Delay, Valence) %>%
+  summarise(MAE = mean(MAE), .groups = "drop") %>%
+  ggplot(aes(x=Valence, y=MAE, fill=Valence, color=Valence)) +
+  geom_bar(stat="identity", width=0.7, position=position_dodge(.8), alpha=.6) +
+  geom_linerange(
+    data=Rmisc::summarySEwithin(s1c3.mae, measurevar = 'MAE',
+                                withinvars = c('Delay', 'Valence'), idvar = 'id'),
+    aes(x=Valence, ymin=MAE-ci, ymax=MAE+ci, group=Valence, color=Valence),
+    linewidth=0.8, position=position_dodge(0.8), show.legend = FALSE) +
+  facet_grid(. ~ Delay, labeller = labeller(Delay = delay.labs)) +
+  scale_color_manual(values=c('#F8766D','#00BFC4', '#00BFC4')) +
+  scale_fill_manual(values=c('#F8766D','white', '#00BFC4')) +
+  labs(x = "Emotion", y = "Mean Absolute Error (°)") +
+  coord_cartesian(ylim = c(0, 4), clip = "on") +
+  theme_bw(base_size = 18) +
+  theme(legend.position="none",
+        panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank())
+
+s1c3.mae %>% group_by(Delay, Valence) %>%
+  get_summary_stats(MAE,
+                    show = c("mean", "sd", "median", "iqr", "ci")) %>%
+  kable(digits = 2, format = "simple", caption = "Mean absolute error (°)")
+
+s1c3.mae %>%
+  anova_test(dv = MAE, wid = 'id',
+             within = c(Delay, Valence), effect.size = "pes") %>%
+  get_anova_table() %>%
+  kable(digits = 3, format = "simple", caption = "ANOVA")
+```
+
+Learning errors were again equivalent across the three word types (all MAE ≈ 3.5°; Valence: *F*(2, 58) = 0.04, *p* = .96; Delay × Valence: *F*(2, 58) = 0.33, *p* = .72).
+
+## Expt 1 Test
+
+MAE is computed for the three word types (Negative, Neutral, Positive) at each delay and analyzed with a 2 × 3 repeated-measures ANOVA; Bonferroni-corrected paired *t*-tests and Cohen's *d* compare the three word types at each delay.
+
+```{r exp1tst3con, collapse=TRUE}
+t1c3 <- e1d %>%
+  filter(task == 2, Valence != "Excluded") %>%
+  select(id, Delay, Emotion, Valence, presented, reported, error, conf) %>%
+  mutate(error_rad = wrap(reported - presented)) %>%
+  droplevels()
+
+t1c3.mae <- t1c3 %>%
+  group_by(id, Delay, Valence) %>%
+  summarise(MAE = mae(error), .groups = "drop")
+
+t1c3.mae %>%
+  group_by(Delay, Valence) %>%
+  summarise(MAE = mean(MAE), .groups = "drop") %>%
+  ggplot(aes(x=Valence, y=MAE, fill=Valence, color=Valence)) +
+  geom_bar(stat="identity", width=0.7, position=position_dodge(.8), alpha=.6) +
+  geom_linerange(
+    data=Rmisc::summarySEwithin(t1c3.mae, measurevar = 'MAE',
+                                withinvars = c('Delay', 'Valence'), idvar = 'id'),
+    aes(x=Valence, ymin=MAE-ci, ymax=MAE+ci, group=Valence, color=Valence),
+    linewidth=0.8, position=position_dodge(0.8), show.legend = FALSE) +
+  scale_color_manual(values=c('#F8766D','#00BFC4', '#00BFC4')) +
+  scale_fill_manual(values=c('#F8766D','white', '#00BFC4')) +
+  facet_grid(. ~ Delay, labeller = labeller(Delay = delay.labs)) +
+  labs(x = "Emotion", y = "Mean Absolute Error (°)") +
+  coord_cartesian(ylim = c(0, 60), clip = "on") +
+  theme_bw(base_size = 18) +
+  theme(legend.position="none",
+        panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank())
+
+
+t1c3.mae %>%
+  group_by(Delay, Valence) %>%
+  get_summary_stats(MAE,
+                    show = c("mean", "sd", "median", "iqr", "ci")) %>%
+  kable(digits = 2, format = "simple", caption = "Mean absolute error (°)")
+
+
+t1c3.mae %>%
+  anova_test(dv = MAE, wid = 'id',
+             within = c(Delay, Valence), effect.size = "pes") %>%
+  get_anova_table() %>%
+  kable(digits = 3, format = "simple", caption = "ANOVA")
+
+t1c3.mae %>%
+  group_by(Delay) %>%
+  t_test(MAE ~ Valence, paired = TRUE) %>%
+  adjust_pvalue(method = "bonferroni") %>%
+  add_significance("p.adj") %>%
+  select(-2) %>%
+  kable(digits = 3, format = "simple",
+        caption = "T-test, Bonferroni corrected")
+
+t1c3.mae %>%
+  group_by(Delay) %>%
+  cohens_d(MAE ~ Valence, paired = TRUE) %>%
+  select(-1) %>%
+  kable(digits = 2, format = "simple", caption = "Cohen's d")
+```
+
+MAE (°) was highest for Negative (short 39.64, long 53.08) and Positive words (39.46, 51.62), and lowest for Neutral words (30.66, 39.24). The ANOVA showed main effects of Delay, *F*(1, 29) = 42.11, *p* < .001, and Valence, *F*(2, 58) = 24.36, *p* < .001, η²p = .46, and no interaction (*p* = .34). Neutral words were remembered better than both Negative (short: *t*(29) = 5.31, *d* = 0.97; long: *t*(29) = 4.80, *d* = 0.88) and Positive words (short: *t*(29) = 3.72, *d* = 0.68; long: *t*(29) = 4.86, *d* = 0.89), whereas Negative and Positive words did not differ (both adjusted *p* = 1.00, *d* ≤ 0.09).
+
+
+## Expt 2 Learning
+
+The NeutPos words are split into Neutral and Positive, and the learning MAE is analyzed with a 2 × 3 repeated-measures ANOVA.
+
+```{r exp2lrn3con, collapse=TRUE}
+# Split PosLow into Neutral and Positive
+e2d$Valence <- 0
+headTail(e2d)
+
+for (cnt in 1:144) {
+  currWID <- w$WID[cnt]
+  currVAL <- w$Valence2[cnt]
+
+  idx <- which(e2d$wid == currWID)
+
+  e2d$Valence[idx] <- currVAL
+}
+
+headTail(e2d)
+e2d <- e2d %>% mutate(Valence = factor(Valence))
+str(e2d)
+table(e2d$Valence, e2d$id)
+
+s2c3 <- e2d %>%
+  filter(task == 1 & times == 1 & Delay != 'Filler') %>%
+  select(id, Delay, Emotion, Valence, presented, reported, error) %>%
+  mutate(error_rad = wrap(reported - presented)) %>%
+  droplevels()
+
+s2c3.mae <- s2c3 %>%
+  group_by(id, Delay, Valence) %>%
+  summarise(MAE = mae(error), .groups = "drop")
+
+delay.labs <- c("Exp.2, Short delay", "Exp.2, Long delay")
+names(delay.labs) <- c("Short", "Long")
+
+s2c3.mae %>%
+  group_by(Delay, Valence) %>%
+  summarise(MAE = mean(MAE), .groups = "drop") %>%
+  ggplot(aes(x=Valence, y=MAE, fill=Valence, color=Valence)) +
+  geom_bar(stat="identity", width=0.7, position=position_dodge(.8), alpha=.6) +
+  geom_linerange(
+    data=Rmisc::summarySEwithin(s2c3.mae, measurevar = 'MAE',
+                                withinvars = c('Delay', 'Valence'), idvar = 'id'),
+    aes(x=Valence, ymin=MAE-ci, ymax=MAE+ci, group=Valence, color=Valence),
+    linewidth=0.8, position=position_dodge(0.8), show.legend = FALSE) +
+  scale_color_manual(values=c('#F8766D','#00BFC4', '#00BFC4')) +
+  scale_fill_manual(values=c('#F8766D','white', '#00BFC4')) +
+  facet_grid(. ~ Delay, labeller = labeller(Delay = delay.labs)) +
+  labs(x = "Emotion", y = "Mean Absolute Error (°)") +
+  coord_cartesian(ylim = c(0, 4), clip = "on") +
+  scale_x_discrete(labels=c("PosLow" = "Pos-Low", "NegHigh" = "Neg-High")) +
+  theme_bw(base_size = 18) +
+  theme(legend.position="none",
+        panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank())
+
+s2c3.mae %>% group_by(Delay, Valence) %>%
+  get_summary_stats(MAE, show = c("mean", "sd", "median", "iqr", "ci")) %>%
+  kable(digits = 2, format = "simple", caption = "Mean absolute error (°)")
+
+s2c3.mae %>%
+  anova_test(dv = MAE, wid = 'id',
+             within = c(Delay, Valence), effect.size = "pes") %>%
+  get_anova_table() %>%
+  kable(digits = 3, format = "simple", caption = "ANOVA")
+```
+
+No significant effects (Delay, *p* = .86; Valence, *F*(1.52, 44.22) = 0.69, *p* = .47 with Greenhouse–Geisser correction; Delay × Valence, *p* = .15). Learning was equivalent across word types (MAE about 3.1–3.4°).
+
+
+## Expt 2 Test
+
+MAE for Negative, Neutral, and Positive words, a 2 × 3 repeated-measures ANOVA, and Bonferroni-corrected paired *t*-tests with Cohen's *d* at each delay.
+
+```{r exp2tst3con, collapse=TRUE}
+t2c3 <- e2d %>%
+  filter(task == 2, Valence != "Excluded") %>%
+  select(id, Delay, Emotion, Valence, presented, reported, error, conf) %>%
+  mutate(error_rad = wrap(reported - presented)) %>%
+  droplevels()
+
+t2c3.mae <- t2c3 %>%
+  group_by(id, Delay, Valence) %>%
+  summarise(MAE = mae(error), .groups = "drop")
+
+t2c3.mae %>%
+  group_by(Delay, Valence) %>%
+  summarise(MAE = mean(MAE), .groups = "drop") %>%
+  ggplot(aes(x=Valence, y=MAE, fill=Valence, color=Valence)) +
+  geom_bar(stat="identity", width=0.7, position=position_dodge(.8), alpha=.6) +
+  geom_linerange(
+    data=Rmisc::summarySEwithin(t2c3.mae, measurevar = 'MAE',
+                                withinvars = c('Delay', 'Valence'), idvar = 'id'),
+    aes(x=Valence, ymin=MAE-ci, ymax=MAE+ci, group=Valence, color=Valence),
+    linewidth=0.8, position=position_dodge(0.8), show.legend = FALSE) +
+  scale_color_manual(values=c('#F8766D','#00BFC4', '#00BFC4')) +
+  scale_fill_manual(values=c('#F8766D','white', '#00BFC4')) +
+  facet_grid(. ~ Delay, labeller = labeller(Delay = delay.labs)) +
+  labs(x = "Emotion", y = "Mean Absolute Error (°)") +
+  coord_cartesian(ylim = c(0, 60), clip = "on") +
+  theme_bw(base_size = 18) +
+  theme(legend.position="none",
+        panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank())
+
+t2c3.mae %>%
+  group_by(Delay, Valence) %>%
+  get_summary_stats(MAE,
+                    show = c("mean", "sd", "median", "iqr", "ci")) %>%
+  kable(digits = 2, format = "simple", caption = "Mean absolute error (°)")
+
+
+t2c3.mae %>%
+  anova_test(dv = MAE, wid = 'id',
+             within = c(Delay, Valence), effect.size = "pes") %>%
+  get_anova_table() %>%
+  kable(digits = 3, format = "simple", caption = "ANOVA")
+
+t2c3.mae %>%
+  group_by(Delay) %>%
+  t_test(MAE ~ Valence, paired = TRUE) %>%
+  adjust_pvalue(method = "bonferroni") %>%
+  add_significance("p.adj") %>%
+  select(-2) %>%
+  kable(digits = 3, format = "simple",
+        caption = "T-test, Bonferroni corrected")
+
+t2c3.mae %>%
+  group_by(Delay) %>%
+  cohens_d(MAE ~ Valence, paired = TRUE) %>%
+  select(-1) %>%
+  kable(digits = 2, format = "simple", caption = "Cohen's d")
+```
+
+MAE (°): Negative 35.26 (short) and 50.51 (long); Neutral 30.90 and 39.72; Positive 33.80 and 44.15. There were main effects of Delay, *F*(1, 29) = 84.11, *p* < .001, and Valence, *F*(1.68, 48.65) = 7.77, *p* = .002, η²p = .21 (Greenhouse–Geisser corrected), but no interaction (*p* = .13). At the long delay, Negative words were remembered worse than Neutral words (*t*(29) = 4.06, adjusted *p* = .002, *d* = 0.74); the other comparisons were not significant after Bonferroni correction (e.g., Negative vs. Positive at the long delay: *t*(29) = 2.48, adjusted *p* = .12, *d* = 0.45; Neutral vs. Positive: adjusted *p* = 1.00).
+
+
+<br><br>
+
+------------------------------------------------------------------------
+
+<br><br>
+
+
+# Post-Hoc: Word Properties
+
+
+Post hoc comparison of word properties across the Negative, Neutral, and Positive word sets, to check whether the conditions differed in properties other than valence and arousal. The chunk computes log10 word frequency (the raw distribution is skewed), tabulates the mean and SD of each property per condition, draws boxplots with individual words, and tests each property with a one-way ANOVA (with Welch's *F* and a Levene-type test of equal variances as robustness checks) followed by pairwise Welch *t*-tests with Holm correction and Cohen's *d*.
+
+```{r word_property, collapse=TRUE, fig.height=8}
+w <- w %>% 
+  mutate(Valence2 = factor(Valence2, levels = c("Negative", "Neutral", "Positive")),
+         logF = log10(Frequency))   # frequency distribution is skewed: log transformed.
+
+# 비교할 변수 (변수명 = 표·그림에 표시할 이름)
+vars <- c(Valence = "Valence", Arousal = "Arousal", Concreteness = "Concreteness",
+          Frequency = "Frequency (raw)", logF = "Frequency (log10)", Syllable = "Syllables")
+
+table(w$Valence2)   # 조건별 단어 수
+
+desc <- w %>%
+  pivot_longer(all_of(names(vars)), names_to = "Property", values_to = "value") %>%
+  group_by(Property, Valence2) %>%
+  summarise(n = n(), M = mean(value), SD = sd(value), .groups = "drop") %>%
+  mutate(Property = factor(Property, levels = names(vars), labels = vars)) %>%
+  arrange(Property, Valence2)
+
+knitr::kable(desc, digits = 2, caption = "Descriptive statistics by condition")
+
+w %>%
+  pivot_longer(all_of(names(vars)), names_to = "Property", values_to = "value") %>%
+  mutate(Property = factor(Property, levels = names(vars), labels = vars)) %>%
+  ggplot(aes(Valence2, value, fill = Valence2)) +
+  geom_boxplot(outlier.shape = NA, alpha = .5) +
+  geom_jitter(width = .15, height = 0, size = .8, alpha = .5) +
+  scale_color_manual(values=c('#F8766D','#00BFC4', '#00BFC4')) +
+  scale_fill_manual(values=c('#F8766D','white', '#00BFC4')) +
+  facet_wrap(~ Property, scales = "free_y",
+             nrow = 4, ncol = 2, dir = "h") +
+  labs(x = NULL, y = NULL) +
+  theme_bw(base_size = 18) +
+  theme(legend.position="none",
+        panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank())
+
+anova_row <- function(v) {
+  f  <- as.formula(paste(v, "~ Valence2"))
+  s  <- summary(aov(f, data = w))[[1]]
+  ss <- s[["Sum Sq"]]
+  wl <- oneway.test(f, data = w, var.equal = FALSE)
+  lev <- w %>% group_by(Valence2) %>%
+    mutate(dev = abs(.data[[v]] - median(.data[[v]]))) %>% ungroup()
+  lev_p <- summary(aov(dev ~ Valence2, data = lev))[[1]][["Pr(>F)"]][1]
+  tibble(Variable = vars[[v]],
+         F = s[["F value"]][1], df1 = s[["Df"]][1], df2 = s[["Df"]][2],
+         p = s[["Pr(>F)"]][1], eta2 = ss[1] / sum(ss),
+         Welch_F = unname(wl$statistic), Welch_df2 = unname(wl$parameter[2]),
+         Welch_p = wl$p.value, Levene_p = lev_p)
+}
+anova_tab <- map_dfr(names(vars), anova_row)
+knitr::kable(anova_tab, digits = c(0, 2, 0, 0, 4, 3, 2, 1, 4, 4),
+             caption = "Omnibus comparison across three conditions (one-way ANOVA)")
+
+
+pairs <- combn(levels(w$Valence2), 2, simplify = FALSE)
+
+pair_row <- function(v, pr) {
+  a <- w[[v]][w$Valence2 == pr[1]]
+  b <- w[[v]][w$Valence2 == pr[2]]
+  tt <- t.test(a, b, var.equal = FALSE)          # Welch t 검정
+  sp <- sqrt(((length(a) - 1) * var(a) + (length(b) - 1) * var(b)) /
+               (length(a) + length(b) - 2))      # 합동 표준편차
+  tibble(Property = vars[[v]], Comparison = paste(pr, collapse = " - "),
+         diff = mean(a) - mean(b), t = unname(tt$statistic),
+         df = unname(tt$parameter), p_raw = tt$p.value,
+         d = (mean(a) - mean(b)) / sp)
+}
+
+t_tab <- map_dfr(names(vars), function(v) map_dfr(pairs, ~ pair_row(v, .x))) %>%
+  group_by(Property) %>%
+  mutate(p_holm = p.adjust(p_raw, method = "holm")) %>%
+  ungroup() %>%
+  mutate(Property = factor(Property, levels = vars)) %>% arrange(Property)
+
+knitr::kable(t_tab, digits = c(0, 0, 2, 2, 1, 4, 2, 4),
+             caption = "Pairwise Welch t tests (with Holm correction)")
+
+```
+
+The three sets contained 72 Negative, 36 Neutral, and 36 Positive words. As intended, they differed strongly in valence (η² = .94) and arousal (η² = .92). They also differed in **concreteness**, *F*(2, 141) = 22.99, *p* < .001, η² = .25: Neutral words were the most concrete (*M* = 6.27), Negative words were intermediate (*M* = 4.62), and Positive words were the least concrete (*M* = 3.51); all pairwise differences were significant (Holm-corrected *p* ≤ .0004). The sets did not differ in word frequency (raw or log10; all *p* > .30 after correction) or number of syllables (all *p* = 1.00; syllable counts are 2 or 3). Concreteness therefore differed across the sets and was entered as a covariate in the mixed-effects models below.
+
+
+<br><br>
+
+------------------------------------------------------------------------
+
+<br><br>
+
+
+# Post Hoc: LMM
+
+## 3 Models
+
+Post hoc linear mixed-effects models (LMMs) on trial-level data. The chunk (1) computes `Extr`, the emotional intensity of a word, i.e., its distance from the neutral midpoint of the valence scale (|valence − 5|); (2) loads the test-phase trials of both experiments, computes the absolute error (`ae`) and codes Delay as `Long` (−.5 = short, +.5 = long), merges the word properties, and combines the experiments (`ExpC`: Exp1 = −.5, Exp2 = +.5; 8,640 trials); and (3) defines `prep()`, which standardizes the word properties at the word level (z-scores) and creates dummy variables for Negative (`Neg`) and Positive (`Pos`), with Neutral as the reference category. `fit()` fits a `lmer` model with crossed random intercepts for participants and words and prints the fixed effects.
+
+```{r, collapse=TRUE}
+w <- w %>% mutate(Extr = abs(Valence - 5))
+
+load_test <- function(file, exp) {
+  read.csv(file, header = TRUE) %>%
+    filter(task == 2) %>%
+    mutate(ae = abs(error),
+           Exp = exp,
+           id = SN + 100 * exp,
+           Long = ifelse(delay == 1, .5, -.5)) %>%
+    left_join(w %>% select(WID, Valence2, Valence, Arousal, Concreteness,
+                           Syllable, logF, Extr, Condition),
+              by = c("wid" = "WID")) %>%
+    filter(!is.na(Valence2))
+}
+D1 <- load_test("dataEMOT1/dat_mmEMOT1r1_n30.csv", 1)   # 실험 1
+D2 <- load_test("dataEMOT2/dat_mmEMOT2_n30.csv", 2)     # 실험 2
+D3 <- bind_rows(D1, D2) %>% mutate(ExpC = ifelse(Exp == 1, -.5, .5))
+# 각 4,320 / 4,320 / 8,640행이어야 함
+c(D1 = nrow(D1), D2 = nrow(D2), D3 = nrow(D3))   
+
+
+prep <- function(df) {
+  uw <- df %>% distinct(wid, Valence, Arousal, Concreteness, Syllable, logF, Extr)
+  for (v in c("Valence", "Arousal", "Concreteness", "Syllable", "logF", "Extr")) {
+    df[[paste0(v, "_z")]] <- (df[[v]] - mean(uw[[v]])) / sd(uw[[v]])
+  }
+  df %>% mutate(Pos = as.numeric(Valence2 == "Positive"),
+                Neg = as.numeric(Valence2 == "Negative"))
+}
+
+fit <- function(formula, data, label) {
+  m <- lmer(formula, data = data, REML = TRUE,
+            control = lmerControl(optimizer = "bobyqa"))
+  cat("\n##", label, "\n")
+  print(round(summary(m)$coefficients[, c("Estimate", "Std. Error", "t value", "Pr(>|t|)")], 4))
+  invisible(m)
+}
+
+d <- get("D3") %>% prep()
+```
+
+The analyses include 4,320 trials per experiment and 8,640 trials in total (60 participants × 144 words).
+
+`Model 1: Abs Error ~ Delay * (Neg + Pos) + Exp + (1|Subject) + (1|Word)`
+
+Model 1 (word properties not controlled): absolute error ~ Delay × (Negative + Positive) + Experiment + random intercepts for participants and words. This model tests the effects of the Negative and Positive conditions relative to the Neutral condition, and their interactions with Delay.
+
+```{r}
+fit(as.formula(paste0("ae ~ Long*(Neg + Pos) + ExpC + 
+                      (1|id) + (1|wid)")), d, "Model 1")
+```
+
+Both Negative (*b* = 9.49°, *SE* = 1.85, *t* = 5.12, *p* < .001) and Positive words (*b* = 7.13°, *SE* = 2.14, *t* = 3.33, *p* = .001) had larger errors than Neutral words. Delay increased errors (*b* = 8.76°, *p* < .001), and the Delay × Negative interaction was significant (*b* = 5.58°, *t* = 2.28, *p* = .023), whereas Delay × Positive was not (*b* = 2.42°, *p* = .39). The Experiment effect was not significant (*p* = .45).
+
+`Model 2: Abs Error ~ Delay * (Neg + Pos) + Exp + Concreteness + Frequency + Syllables + (1|Subject) + (1|Word)`
+
+Model 2: Model 1 plus the standardized word properties concreteness, log frequency, and number of syllables as covariates. This tests whether the Negative and Positive effects remain once these properties are statistically controlled.
+
+```{r}
+fit(as.formula(paste0("ae ~ Long*(Neg + Pos) + ExpC + 
+                      Concreteness_z + logF_z + Syllable_z + 
+                      (1|id) + (1|wid)")), d, "Model 2")
+```
+
+The Negative effect remained but was reduced (*b* = 4.78°, *SE* = 1.63, *t* = 2.94, *p* = .004), whereas the Positive effect disappeared (*b* = 0.13°, *SE* = 2.01, *p* = .95). The Delay × Negative interaction remained (*b* = 5.51°, *p* = .024); Delay × Positive remained non-significant (*p* = .42). More concrete words were remembered better (concreteness: *b* = −4.78° per SD, *t* = −6.68, *p* < .001), higher-frequency words were remembered worse (log frequency: *b* = 2.60°, *p* < .001), and syllable number had no significant effect (*p* = .11).
+
+`Model 3: Abs Error ~ Delay + Emot Intensity + Arousal + Concreteness + Frequency + Syllables + Exp + (1|Subject) + (1|Word)`
+
+Model 3: instead of the word-category dummies, emotional intensity (`Extr_z`) and arousal are entered as continuous predictors together with the other word properties, to ask whether intensity and arousal, rather than the category, account for the errors. (Arousal is not included in Models 1 and 2 because it overlaps almost completely with the Negative category.)
+
+```{r}
+fit(as.formula(paste0("ae ~ Long + Extr_z + 
+                      Arousal_z + Concreteness_z + logF_z + Syllable_z + 
+                      ExpC + (1|id) + (1|wid)")), d, "Model 3")
+```
+
+Emotional intensity did not predict errors (*b* = −0.13°, *p* = .88), whereas higher arousal increased errors (*b* = 2.27°, *SE* = 0.72, *t* = 3.15, *p* = .002). Concreteness (*b* = −5.04°, *p* < .001) and log frequency (*b* = 2.56°, *p* < .001) remained significant; syllables were not (*p* = .08). Because arousal and the Negative condition are confounded in this word set, this model cannot separate the effect of arousal from that of negative valence.
+
+## Simple Effects
+
+Direct comparison of the Negative and Positive words (and each against Neutral) from the interaction models, using `emmeans` with Bonferroni correction for the three pairwise contrasts. The models are refit with Neutral as the reference level, once without covariates (`m_nocov`) and once with concreteness, log frequency, and syllables (`m_cov`). The contrasts are evaluated at the average delay (`Long = 0`) and at the mean of the covariates (z = 0).
+
+```{r}
+d3 <- D3 %>% prep()
+d3$Valence2 <- factor(d3$Valence2, levels = c("Neutral", "Negative", "Positive"))
+
+m_nocov <- lmer(ae ~ Long * Valence2 + ExpC + 
+                  (1 | id) + (1 | wid), data = d3, REML = TRUE,
+                control = lmerControl(optimizer = "bobyqa"))
+m_cov   <- lmer(ae ~ Long * Valence2 + ExpC + 
+                  Concreteness_z + logF_z + Syllable_z +
+                  (1 | id) + (1 | wid), data = d3, REML = TRUE,
+                control = lmerControl(optimizer = "bobyqa"))
+
+negpos <- function(m, label) {
+  cat("\n##", label, "\n")
+  at0 <- list(Concreteness_z = 0, logF_z = 0, Syllable_z = 0, ExpC = 0)
+  at0 <- at0[intersect(names(at0), all.vars(formula(m)))]
+  
+  eg <- emmeans(m, ~ Valence2, at = c(list(Long = 0), at0))
+  print(contrast(eg, method = "revpairwise", adjust = "bonferroni"))
+}
+negpos(m_nocov, "Negative vs Positive: NO covariates")
+negpos(m_cov,   "Negative vs Positive: + concreteness, logFreq, syllables")
+
+```
+
+*Without covariates*, Negative and Positive words did not differ (Positive − Negative = −2.37°, *SE* = 1.85, *t*(141) = −1.28, adjusted *p* = .61), and both exceeded Neutral (Negative − Neutral = 9.49°, adjusted *p* < .001; Positive − Neutral = 7.13°, adjusted *p* = .003). *With covariates*, Negative words had larger errors than Positive words (Positive − Negative = −4.65°, *SE* = 1.57, *t*(138) = −2.96, adjusted *p* = .011) and than Neutral words (4.78°, adjusted *p* = .012), whereas Positive and Neutral words did not differ (0.13°, adjusted *p* = 1.00). Thus, after controlling for concreteness, frequency, and syllables, the impairment was specific to the Negative words.
+
+
+<br><br>
+
+------------------------------------------------------------------------
+
+<br><br>
+
+# Session Info
+
+```{r session_info, collapse=TRUE}
+sessionInfo()
+```
