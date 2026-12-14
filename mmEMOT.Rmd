@@ -88,9 +88,6 @@ single_raincloud_plot <- function(df, Y, xMin, xMax, xBy, xLab){
 }
 ```
 
-**Output.** None (setup only).
-
-
 
 # Superpower
 
